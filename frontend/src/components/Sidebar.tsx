@@ -31,8 +31,7 @@ export default function Sidebar() {
                 <Sun size={32} />
 
                 <div>
-                    <h2>SolarIS</h2>
-                    <span>BP3 projekat</span>
+                    <h2>Heliox</h2>
                 </div>
             </div>
 
