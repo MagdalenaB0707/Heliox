@@ -5,27 +5,21 @@ import {
 } from "react-router-dom";
 
 import Sidebar from "./components/Sidebar";
+
 import Home from "./pages/Home";
 import Tables from "./pages/Tables";
 import Jsonb from "./pages/Jsonb";
 import Search from "./pages/Search";
 import Optimization from "./pages/Optimization";
 import Partitions from "./pages/Partitions";
+import Functions from "./pages/Functions";
 
 import "./App.css";
-
-function Placeholder({ title }: { title: string }) {
-    return (
-        <div className="panel">
-            <h1>{title}</h1>
-            <p>Stranica je u pripremi.</p>
-        </div>
-    );
-}
 
 export default function App() {
 
     return (
+
         <BrowserRouter>
 
             <div className="app-layout">
@@ -68,7 +62,7 @@ export default function App() {
 
                         <Route
                             path="/functions"
-                            element={<Placeholder title="Funkcije" />}
+                            element={<Functions />}
                         />
 
                     </Routes>
