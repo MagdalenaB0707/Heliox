@@ -1,4 +1,6 @@
--- BP3 - Objedinjena instalacija (prazna baza)
+-- Heliox - instalacija u praznoj bazi
+BEGIN;
+
 -- Skripta 1 - Tabele
 CREATE TABLE clan_komisije (sifclana INTEGER PRIMARY KEY, imeprezime VARCHAR(100) NOT NULL);
 CREATE TABLE vlasnik (sifvlasnika INTEGER PRIMARY KEY, imeprezime VARCHAR(100) NOT NULL);
@@ -32,11 +34,19 @@ CREATE TABLE stavka_profakture_opt (
     vazioddatuma DATE NOT NULL, vaziodstope DATE NOT NULL REFERENCES stopa_pdv_opt(vaziodstope),
     PRIMARY KEY (brojprofakture,rbr), FOREIGN KEY (nazivusluge,vazioddatuma) REFERENCES cena_usluge_opt(nazivusluge,vazioddatuma)
 );
-CREATE TABLE profaktura_part (brojprofakture INTEGER NOT NULL, datumizdavanja DATE NOT NULL, sifrakomitenta INTEGER, PRIMARY KEY (brojprofakture,datumizdavanja)) PARTITION BY RANGE (datumizdavanja);
+CREATE TABLE profaktura_part (
+    brojprofakture INTEGER NOT NULL, datumizdavanja DATE NOT NULL, sifrakomitenta INTEGER,
+    PRIMARY KEY (brojprofakture,datumizdavanja),
+    CONSTRAINT fk_profaktura_part_komitent FOREIGN KEY (sifrakomitenta) REFERENCES komitent(sifrakomitenta)
+) PARTITION BY RANGE (datumizdavanja);
 CREATE TABLE profaktura_2025 PARTITION OF profaktura_part FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
 CREATE TABLE profaktura_2026 PARTITION OF profaktura_part FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
 CREATE TABLE profaktura_2027 PARTITION OF profaktura_part FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
-CREATE TABLE zapisnik_osnovni_opt (brojzapisnika INTEGER PRIMARY KEY, datumzapisnika DATE, datumpregleda DATE, brojresenja INTEGER, sifpo INTEGER);
+CREATE TABLE zapisnik_osnovni_opt (
+    brojzapisnika INTEGER PRIMARY KEY, datumzapisnika DATE, datumpregleda DATE, brojresenja INTEGER, sifpo INTEGER,
+    CONSTRAINT fk_zapisnik_osnovni_resenje FOREIGN KEY (brojresenja) REFERENCES resenje_o_imenovanju_komisije(brojresenja),
+    CONSTRAINT fk_zapisnik_osnovni_po FOREIGN KEY (sifpo) REFERENCES proizvodni_objekat(sifpo)
+);
 CREATE TABLE zapisnik_detalji_opt (brojzapisnika INTEGER PRIMARY KEY REFERENCES zapisnik_osnovni_opt(brojzapisnika), primedbe TEXT, zakljucak TEXT, potvrdauskladjenosti BOOLEAN, pogonskaspremnost BOOLEAN);
 CREATE TABLE oprema (brojzapisnika INTEGER REFERENCES zapisnik_komisije(brojzapisnika), vrstaopreme VARCHAR(100), proizvodjac VARCHAR(100), model VARCHAR(100), tehnickipodaci JSONB, serijskibroj VARCHAR(100), PRIMARY KEY (brojzapisnika,vrstaopreme), CHECK (jsonb_typeof(tehnickipodaci) = 'object'));
 
@@ -114,8 +124,16 @@ CREATE FUNCTION opt_izracunaj_ukupno(p_broj INTEGER) RETURNS void AS $$ BEGIN
     UPDATE profaktura SET ukupnacena=(SELECT COALESCE(ROUND(SUM(s.kolicina*c.iznoscene*(1+p.procenatpdv/100)),2),0) FROM stavka_profakture_opt s JOIN cena_usluge_opt c USING(nazivusluge,vazioddatuma) JOIN stopa_pdv_opt p USING(vaziodstope) WHERE s.brojprofakture=p_broj) WHERE brojprofakture=p_broj;
 END; $$ LANGUAGE plpgsql;
 CREATE FUNCTION opt_stavka_promena() RETURNS trigger AS $$ BEGIN
-    IF TG_OP IN ('UPDATE','DELETE') THEN PERFORM opt_izracunaj_ukupno(OLD.brojprofakture); END IF;
-    IF TG_OP IN ('INSERT','UPDATE') THEN PERFORM opt_izracunaj_ukupno(NEW.brojprofakture); END IF;
+    IF TG_OP = 'DELETE' THEN
+        PERFORM opt_izracunaj_ukupno(OLD.brojprofakture);
+    ELSIF TG_OP = 'INSERT' THEN
+        PERFORM opt_izracunaj_ukupno(NEW.brojprofakture);
+    ELSE
+        PERFORM opt_izracunaj_ukupno(NEW.brojprofakture);
+        IF OLD.brojprofakture IS DISTINCT FROM NEW.brojprofakture THEN
+            PERFORM opt_izracunaj_ukupno(OLD.brojprofakture);
+        END IF;
+    END IF;
     RETURN NULL;
 END; $$ LANGUAGE plpgsql;
 CREATE FUNCTION opt_promena_cene() RETURNS trigger AS $$ DECLARE b INTEGER; BEGIN
@@ -140,8 +158,16 @@ CREATE FUNCTION opt_osvezi_poslednju_cenu(p_naziv TEXT) RETURNS void AS $$ BEGIN
     UPDATE usluga_opt SET poslednjacena=(SELECT iznoscene FROM cena_usluge_opt WHERE nazivusluge=p_naziv ORDER BY vazioddatuma DESC LIMIT 1) WHERE nazivusluge=p_naziv;
 END; $$ LANGUAGE plpgsql;
 CREATE FUNCTION opt_cena_poslednja_trg() RETURNS trigger AS $$ BEGIN
-    IF TG_OP IN ('UPDATE','DELETE') THEN PERFORM opt_osvezi_poslednju_cenu(OLD.nazivusluge); END IF;
-    IF TG_OP IN ('INSERT','UPDATE') THEN PERFORM opt_osvezi_poslednju_cenu(NEW.nazivusluge); END IF;
+    IF TG_OP = 'DELETE' THEN
+        PERFORM opt_osvezi_poslednju_cenu(OLD.nazivusluge);
+    ELSIF TG_OP = 'INSERT' THEN
+        PERFORM opt_osvezi_poslednju_cenu(NEW.nazivusluge);
+    ELSE
+        PERFORM opt_osvezi_poslednju_cenu(NEW.nazivusluge);
+        IF OLD.nazivusluge IS DISTINCT FROM NEW.nazivusluge THEN
+            PERFORM opt_osvezi_poslednju_cenu(OLD.nazivusluge);
+        END IF;
+    END IF;
     RETURN NULL;
 END; $$ LANGUAGE plpgsql;
 CREATE FUNCTION opt_zabrani_rucnu_poslednju_cenu() RETURNS trigger AS $$ BEGIN
@@ -177,36 +203,7 @@ CREATE INDEX idx_profaktura_komitent_hash ON profaktura USING hash(sifrakomitent
 CREATE INDEX idx_oprema_json ON oprema USING gin(tehnickipodaci);
 CREATE INDEX idx_zapisnik_tekst ON zapisnik_komisije USING gin(tekst_pretrage);
 
--- Skripta 7 - Pocetni podaci
-INSERT INTO clan_komisije VALUES (1,'Petar Petrovic'),(2,'Jovana Jovic'),(3,'Mira Miric');
-INSERT INTO vlasnik VALUES (10,'Marko Markovic'),(11,'Ana Anic');
-INSERT INTO proizvodni_objekat VALUES (100,10),(101,10),(102,11);
-INSERT INTO zapisnik_komisije(brojzapisnika,datumzapisnika,sifpo,datumpregleda,primedbe,zakljucak) VALUES
-(101,'2026-10-02',100,'2026-10-01',NULL,NULL),(102,'2026-10-05',101,'2026-10-04',NULL,NULL),(103,'2026-10-08',102,'2026-10-07',NULL,NULL),
-(1,'2026-10-02',100,'2026-10-01','Nema primedbi na izvedene radove.','Solarna elektrana je pogonski spremna.'),
-(2,'2026-10-05',101,'2026-10-04','Utvrđena neispravnost brojila.','Potrebna je zamena brojila.'),
-(3,'2026-10-08',102,'2026-10-07','Nedostaje tehnička dokumentacija.','Potrebno je dopuniti dokumentaciju.');
-INSERT INTO sastav_komisije(brojzapisnika,sifclana,funkcija) VALUES (101,1,'Predsednik'),(101,2,'Clan'),(102,1,'Clan');
-INSERT INTO komitent VALUES (30187327,'Kupac proizvodjac do 10,8 kW DP'),(30187328,'Drugi komitent');
-INSERT INTO profaktura(brojprofakture,datumizdavanja,sifrakomitenta) VALUES (501,'2026-10-10',30187327),(502,'2026-10-11',30187327),(9001,'2026-11-01',30187327),(9002,'2026-11-02',30187328);
-INSERT INTO distributivno_podrucje VALUES ('Banovo brdo'),('Beograd');
-INSERT INTO sektor VALUES ('Planiranje i investicije','Banovo brdo'),('Tehnicka sluzba','Beograd');
-INSERT INTO resenje_o_imenovanju_komisije(brojresenja,nazivsektora) VALUES (401,'Planiranje i investicije'),(402,'Tehnicka sluzba');
-INSERT INTO usluga_opt(nazivusluge,jedinicamere) VALUES ('Prilagodjenje mernog mesta','kom'),('Dodatna usluga','kom');
-INSERT INTO cena_usluge_opt VALUES ('Prilagodjenje mernog mesta','2026-01-01',NULL,1000),('Dodatna usluga','2026-01-01',NULL,500);
-INSERT INTO stopa_pdv_opt VALUES ('2026-01-01',NULL,20),('2026-07-01',NULL,10);
-INSERT INTO stavka_profakture_opt VALUES (9001,1,2,'Prilagodjenje mernog mesta','2026-01-01','2026-01-01'),(9001,2,1,'Dodatna usluga','2026-01-01','2026-07-01');
-INSERT INTO profaktura_part VALUES (501,'2025-10-10',30187327),(502,'2026-10-11',30187327),(503,'2027-03-01',30187328);
-INSERT INTO zapisnik_osnovni_opt VALUES (101,'2026-10-02','2026-10-01',401,100),(102,'2026-10-05','2026-10-04',402,101);
-INSERT INTO zapisnik_detalji_opt VALUES (101,'Nema primedbi.','Pregled zavrsen.',TRUE,TRUE),(102,'Potrebna dopuna.','Pregled nije zavrsen.',FALSE,FALSE);
-INSERT INTO oprema VALUES
-(1,'Solarni panel','LONGi','LR5','{"snaga_W":450,"tip_celija":"monokristalni","efikasnost":21.5}','SP001'),
-(1,'Inverter','Huawei','SUN2000','{"snaga_kW":10,"broj_faza":3,"mppt_ulazi":2,"efikasnost":98}','INV001'),
-(2,'Brojilo','Iskra','MT174','{"broj_faza":3,"klasa_tacnosti":1,"dvosmerno_merenje":true}','BR001'),
-(3,'Inverter','Fronius','Primo','{"snaga_kW":3,"broj_faza":1,"mppt_ulazi":2}','INV002');
-
 -- Skripta 9 - Zastita izvedenih atributa
-BEGIN;
 -- Ukupna cena
 CREATE OR REPLACE FUNCTION opt_postavi_ukupnu_cenu() RETURNS trigger AS $$
 BEGIN
@@ -246,5 +243,33 @@ END; $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION opt_zabrani_rucnu_poslednju_cenu() RETURNS trigger AS $$ BEGIN
     RAISE EXCEPTION 'Direktna izmena PoslednjaCena nije dozvoljena.';
 END; $$ LANGUAGE plpgsql;
-COMMIT;
 
+-- Skripta 7 - Pocetni podaci
+INSERT INTO clan_komisije VALUES (1,'Petar Petrovic'),(2,'Jovana Jovic'),(3,'Mira Miric');
+INSERT INTO vlasnik VALUES (10,'Marko Markovic'),(11,'Ana Anic');
+INSERT INTO proizvodni_objekat VALUES (100,10),(101,10),(102,11);
+INSERT INTO zapisnik_komisije(brojzapisnika,datumzapisnika,sifpo,datumpregleda,primedbe,zakljucak) VALUES
+(101,'2026-10-02',100,'2026-10-01',NULL,NULL),(102,'2026-10-05',101,'2026-10-04',NULL,NULL),(103,'2026-10-08',102,'2026-10-07',NULL,NULL),
+(1,'2026-10-02',100,'2026-10-01','Nema primedbi na izvedene radove.','Solarna elektrana je pogonski spremna.'),
+(2,'2026-10-05',101,'2026-10-04','Utvrđena neispravnost brojila.','Potrebna je zamena brojila.'),
+(3,'2026-10-08',102,'2026-10-07','Nedostaje tehnička dokumentacija.','Potrebno je dopuniti dokumentaciju.');
+INSERT INTO sastav_komisije(brojzapisnika,sifclana,funkcija) VALUES (101,1,'Predsednik'),(101,2,'Clan'),(102,1,'Clan');
+INSERT INTO komitent VALUES (30187327,'Kupac proizvodjac do 10,8 kW DP'),(30187328,'Drugi komitent');
+INSERT INTO profaktura(brojprofakture,datumizdavanja,sifrakomitenta) VALUES (501,'2026-10-10',30187327),(502,'2026-10-11',30187327),(9001,'2026-11-01',30187327),(9002,'2026-11-02',30187328);
+INSERT INTO distributivno_podrucje VALUES ('Banovo brdo'),('Beograd');
+INSERT INTO sektor VALUES ('Planiranje i investicije','Banovo brdo'),('Tehnicka sluzba','Beograd');
+INSERT INTO resenje_o_imenovanju_komisije(brojresenja,nazivsektora) VALUES (401,'Planiranje i investicije'),(402,'Tehnicka sluzba');
+INSERT INTO usluga_opt(nazivusluge,jedinicamere) VALUES ('Prilagodjenje mernog mesta','kom'),('Dodatna usluga','kom');
+INSERT INTO cena_usluge_opt VALUES ('Prilagodjenje mernog mesta','2026-01-01',NULL,1000),('Dodatna usluga','2026-01-01',NULL,500);
+INSERT INTO stopa_pdv_opt VALUES ('2026-01-01',NULL,20),('2026-07-01',NULL,10);
+INSERT INTO stavka_profakture_opt VALUES (9001,1,2,'Prilagodjenje mernog mesta','2026-01-01','2026-01-01'),(9001,2,1,'Dodatna usluga','2026-01-01','2026-07-01');
+INSERT INTO profaktura_part VALUES (501,'2025-10-10',30187327),(502,'2026-10-11',30187327),(503,'2027-03-01',30187328);
+INSERT INTO zapisnik_osnovni_opt VALUES (101,'2026-10-02','2026-10-01',401,100),(102,'2026-10-05','2026-10-04',402,101);
+INSERT INTO zapisnik_detalji_opt VALUES (101,'Nema primedbi.','Pregled zavrsen.',TRUE,TRUE),(102,'Potrebna dopuna.','Pregled nije zavrsen.',FALSE,FALSE);
+INSERT INTO oprema VALUES
+(1,'Solarni panel','LONGi','LR5','{"snaga_W":450,"tip_celija":"monokristalni","efikasnost":21.5}','SP001'),
+(1,'Inverter','Huawei','SUN2000','{"snaga_kW":10,"broj_faza":3,"mppt_ulazi":2,"efikasnost":98}','INV001'),
+(2,'Brojilo','Iskra','MT174','{"broj_faza":3,"klasa_tacnosti":1,"dvosmerno_merenje":true}','BR001'),
+(3,'Inverter','Fronius','Primo','{"snaga_kW":3,"broj_faza":1,"mppt_ulazi":2}','INV002');
+
+COMMIT;

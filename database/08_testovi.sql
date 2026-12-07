@@ -1,4 +1,4 @@
--- Skripta 8 - Testovi (pokretati blok po blok)
+-- Skripta 8 - Testovi (pokretati blok po blok, nad pocetnim podacima)
 -- A - Clan komisije
 BEGIN;
 UPDATE clan_komisije SET imeprezime='Novo ime clana' WHERE sifclana=1;
@@ -60,6 +60,8 @@ ROLLBACK;
 BEGIN;
 INSERT INTO profaktura_part VALUES (600,'2027-06-15',30187327);
 SELECT tableoid::regclass AS particija,* FROM profaktura_part;
+UPDATE profaktura_part SET datumizdavanja='2025-06-15' WHERE brojprofakture=600 AND datumizdavanja='2027-06-15';
+SELECT tableoid::regclass AS particija,* FROM profaktura_part WHERE brojprofakture=600; -- profaktura_2025
 EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM profaktura_part WHERE datumizdavanja >= '2026-01-01' AND datumizdavanja < '2027-01-01';
 ROLLBACK;
 -- L - Vertikalno particionisanje
@@ -76,12 +78,26 @@ BEGIN;
 SELECT z.brojzapisnika,o.* FROM zapisnik_komisije z JOIN oprema o USING(brojzapisnika) WHERE o.vrstaopreme='Inverter' AND (o.tehnickipodaci->>'snaga_kW')::numeric>5;
 UPDATE oprema SET tehnickipodaci=jsonb_set(tehnickipodaci,'{snaga_kW}','15') WHERE brojzapisnika=1 AND vrstaopreme='Inverter';
 SELECT * FROM oprema WHERE brojzapisnika=1 AND vrstaopreme='Inverter';
+UPDATE oprema SET tehnickipodaci=tehnickipodaci-'mppt_ulazi' WHERE brojzapisnika=1 AND vrstaopreme='Inverter';
+SELECT * FROM oprema WHERE brojzapisnika=1 AND vrstaopreme='Inverter';
 ROLLBACK;
 -- N - Full-Text Search
 BEGIN;
 SELECT * FROM zapisnik_komisije WHERE tekst_pretrage @@ to_tsquery('simple','brojil:* | dokumentacij:*');
 UPDATE zapisnik_komisije SET primedbe='Potrebna je zamena invertera.' WHERE brojzapisnika=1;
 SELECT * FROM zapisnik_komisije WHERE tekst_pretrage @@ to_tsquery('simple','inverter:*');
+ROLLBACK;
+-- O - Premestanje stavke na drugu profakturu
+BEGIN;
+UPDATE stavka_profakture_opt SET brojprofakture=9002 WHERE brojprofakture=9001 AND rbr=1;
+SELECT brojprofakture,ukupnacena FROM profaktura WHERE brojprofakture IN (9001,9002) ORDER BY brojprofakture; -- 550, 2400
+ROLLBACK;
+-- P - Direktni pozivi funkcija
+BEGIN;
+SELECT opt_izracunaj_ukupno(9001);
+SELECT opt_osvezi_poslednju_cenu('Prilagodjenje mernog mesta');
+SELECT brojprofakture,ukupnacena FROM profaktura WHERE brojprofakture=9001;
+SELECT * FROM usluga_opt;
 ROLLBACK;
 -- Ocekivane greske: izvrsavati pojedinacno (ukloniti --)
 -- UPDATE sastav_komisije SET imeprezime='Test' WHERE brojzapisnika=101 AND sifclana=1;
@@ -97,8 +113,9 @@ ROLLBACK;
 -- INSERT INTO clan_komisije VALUES (999,NULL);
 -- INSERT INTO clan_komisije VALUES ('abc','Test');
 -- UPDATE zapisnik_komisije SET tekst_pretrage='test' WHERE brojzapisnika=1;
--- Nakon skripte 9
--- SELECT opt_izracunaj_ukupno(9001);
--- SELECT opt_osvezi_poslednju_cenu('Prilagodjenje mernog mesta');
 -- INSERT INTO profaktura(brojprofakture,datumizdavanja,sifrakomitenta,ukupnacena) VALUES (9999,'2026-12-07',30187327,5000);
 -- INSERT INTO usluga_opt VALUES ('Test usluga','kom',5000);
+-- Novi strani kljucevi (23503)
+-- INSERT INTO profaktura_part VALUES (9999,'2026-12-07',999999);
+-- UPDATE zapisnik_osnovni_opt SET brojresenja=999999 WHERE brojzapisnika=101;
+-- UPDATE zapisnik_osnovni_opt SET sifpo=999999 WHERE brojzapisnika=101;

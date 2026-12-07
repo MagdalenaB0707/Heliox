@@ -31,10 +31,18 @@ CREATE TABLE stavka_profakture_opt (
     vazioddatuma DATE NOT NULL, vaziodstope DATE NOT NULL REFERENCES stopa_pdv_opt(vaziodstope),
     PRIMARY KEY (brojprofakture,rbr), FOREIGN KEY (nazivusluge,vazioddatuma) REFERENCES cena_usluge_opt(nazivusluge,vazioddatuma)
 );
-CREATE TABLE profaktura_part (brojprofakture INTEGER NOT NULL, datumizdavanja DATE NOT NULL, sifrakomitenta INTEGER, PRIMARY KEY (brojprofakture,datumizdavanja)) PARTITION BY RANGE (datumizdavanja);
+CREATE TABLE profaktura_part (
+    brojprofakture INTEGER NOT NULL, datumizdavanja DATE NOT NULL, sifrakomitenta INTEGER,
+    PRIMARY KEY (brojprofakture,datumizdavanja),
+    CONSTRAINT fk_profaktura_part_komitent FOREIGN KEY (sifrakomitenta) REFERENCES komitent(sifrakomitenta)
+) PARTITION BY RANGE (datumizdavanja);
 CREATE TABLE profaktura_2025 PARTITION OF profaktura_part FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
 CREATE TABLE profaktura_2026 PARTITION OF profaktura_part FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
 CREATE TABLE profaktura_2027 PARTITION OF profaktura_part FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
-CREATE TABLE zapisnik_osnovni_opt (brojzapisnika INTEGER PRIMARY KEY, datumzapisnika DATE, datumpregleda DATE, brojresenja INTEGER, sifpo INTEGER);
+CREATE TABLE zapisnik_osnovni_opt (
+    brojzapisnika INTEGER PRIMARY KEY, datumzapisnika DATE, datumpregleda DATE, brojresenja INTEGER, sifpo INTEGER,
+    CONSTRAINT fk_zapisnik_osnovni_resenje FOREIGN KEY (brojresenja) REFERENCES resenje_o_imenovanju_komisije(brojresenja),
+    CONSTRAINT fk_zapisnik_osnovni_po FOREIGN KEY (sifpo) REFERENCES proizvodni_objekat(sifpo)
+);
 CREATE TABLE zapisnik_detalji_opt (brojzapisnika INTEGER PRIMARY KEY REFERENCES zapisnik_osnovni_opt(brojzapisnika), primedbe TEXT, zakljucak TEXT, potvrdauskladjenosti BOOLEAN, pogonskaspremnost BOOLEAN);
 CREATE TABLE oprema (brojzapisnika INTEGER REFERENCES zapisnik_komisije(brojzapisnika), vrstaopreme VARCHAR(100), proizvodjac VARCHAR(100), model VARCHAR(100), tehnickipodaci JSONB, serijskibroj VARCHAR(100), PRIMARY KEY (brojzapisnika,vrstaopreme), CHECK (jsonb_typeof(tehnickipodaci) = 'object'));
