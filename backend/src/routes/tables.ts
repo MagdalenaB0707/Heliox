@@ -4,23 +4,24 @@ import { handleError } from "../utils/errors";
 
 const router = Router();
 
-
 // Bezbedno formatiranje SQL identifikatora
 
 function quoteIdentifier(name: string): string {
     return '"' + name.replace(/"/g, '""') + '"';
 }
 
-
 // Provera da li tabela ili pogled postoji
 
 async function getTableName(table: string) {
-    const result = await pool.query(`
+    const result = await pool.query(
+        `
         SELECT table_name
         FROM information_schema.tables
         WHERE table_schema = 'public'
           AND table_name = $1
-    `, [table]);
+    `,
+        [table],
+    );
 
     if (result.rowCount === 0) {
         throw new Error("Tabela ili pogled ne postoji.");
@@ -29,17 +30,16 @@ async function getTableName(table: string) {
     return '"public".' + quoteIdentifier(table);
 }
 
-
 // Ucitavanje primarnih kljuceva
 
 async function getPrimaryKeys(table: string) {
-
     // Pogled nema fizicki primarni kljuc
     if (table === "zapisnik_pregled_opt") {
         return ["brojzapisnika"];
     }
 
-    const result = await pool.query(`
+    const result = await pool.query(
+        `
         SELECT kcu.column_name
         FROM information_schema.table_constraints tc
         JOIN information_schema.key_column_usage kcu
@@ -50,11 +50,12 @@ async function getPrimaryKeys(table: string) {
           AND tc.table_schema = 'public'
           AND tc.table_name = $1
         ORDER BY kcu.ordinal_position
-    `, [table]);
+    `,
+        [table],
+    );
 
-    return result.rows.map(row => row.column_name);
+    return result.rows.map((row) => row.column_name);
 }
-
 
 // =====================================================
 // 1. PRIKAZ SVIH TABELA I POGLEDA
@@ -71,12 +72,10 @@ router.get("/", async (req, res) => {
         `);
 
         res.json(result.rows);
-
     } catch (error) {
         handleError(res, error);
     }
 });
-
 
 // =====================================================
 // 2. PRIKAZ STRUKTURE TABELE
@@ -88,7 +87,8 @@ router.get("/:table/metadata", async (req, res) => {
 
         await getTableName(table);
 
-        const columns = await pool.query(`
+        const columns = await pool.query(
+            `
             SELECT
                 column_name,
                 data_type,
@@ -101,21 +101,21 @@ router.get("/:table/metadata", async (req, res) => {
             WHERE table_schema = 'public'
               AND table_name = $1
             ORDER BY ordinal_position
-        `, [table]);
+        `,
+            [table],
+        );
 
         const primaryKeys = await getPrimaryKeys(table);
 
         res.json({
             table,
             columns: columns.rows,
-            primaryKeys
+            primaryKeys,
         });
-
     } catch (error) {
         handleError(res, error);
     }
 });
-
 
 // =====================================================
 // 3. SELECT - PRIKAZ PODATAKA
@@ -128,14 +128,12 @@ router.get("/:table", async (req, res) => {
         const tableName = await getTableName(table);
         const primaryKeys = await getPrimaryKeys(table);
 
-        const orderBy = primaryKeys.length > 0
-            ? " ORDER BY " +
-              primaryKeys.map(quoteIdentifier).join(", ")
-            : "";
+        const orderBy =
+            primaryKeys.length > 0
+                ? " ORDER BY " + primaryKeys.map(quoteIdentifier).join(", ")
+                : "";
 
-        const page = Math.max(
-            1, Number(req.query.page) || 1
-        );
+        const page = Math.max(1, Number(req.query.page) || 1);
 
         const limit = 50;
         const offset = (page - 1) * limit;
@@ -144,25 +142,23 @@ router.get("/:table", async (req, res) => {
             `SELECT * FROM ${tableName}
              ${orderBy}
              LIMIT $1 OFFSET $2`,
-            [limit, offset]
+            [limit, offset],
         );
 
         const count = await pool.query(
-            `SELECT COUNT(*) AS total FROM ${tableName}`
+            `SELECT COUNT(*) AS total FROM ${tableName}`,
         );
 
         res.json({
             rows: result.rows,
             total: Number(count.rows[0].total),
             page,
-            limit
+            limit,
         });
-
     } catch (error) {
         handleError(res, error);
     }
 });
-
 
 // =====================================================
 // 4. INSERT - UNOS PODATAKA
@@ -170,9 +166,7 @@ router.get("/:table", async (req, res) => {
 
 router.post("/:table", async (req, res) => {
     try {
-        const tableName = await getTableName(
-            req.params.table
-        );
+        const tableName = await getTableName(req.params.table);
 
         const data = req.body.data;
 
@@ -188,13 +182,9 @@ router.post("/:table", async (req, res) => {
                 RETURNING *
             `;
         } else {
-            const columnNames = columns
-                .map(quoteIdentifier)
-                .join(", ");
+            const columnNames = columns.map(quoteIdentifier).join(", ");
 
-            const placeholders = values
-                .map((_, i) => `$${i + 1}`)
-                .join(", ");
+            const placeholders = values.map((_, i) => `$${i + 1}`).join(", ");
 
             sql = `
                 INSERT INTO ${tableName}
@@ -207,15 +197,14 @@ router.post("/:table", async (req, res) => {
         const result = await pool.query(sql, values);
 
         res.status(201).json({
-            message: "Podatak je uspesno unet.",
-            rows: result.rows
+            message: "SQL naredba je izvršena.",
+            affectedRows: result.rowCount,
+            rows: result.rows,
         });
-
     } catch (error) {
         handleError(res, error);
     }
 });
-
 
 // =====================================================
 // 5. UPDATE - IZMENA PODATAKA
@@ -233,35 +222,30 @@ router.put("/:table", async (req, res) => {
         if (
             primaryKeys.length === 0 ||
             !keys ||
-            primaryKeys.some(key => keys[key] == null)
+            primaryKeys.some((key) => keys[key] == null)
         ) {
-            throw new Error(
-                "Nedostaje identifikator reda."
-            );
+            throw new Error("Nedostaje identifikator reda.");
         }
 
         const columns = Object.keys(data);
         const values = Object.values(data);
 
         if (columns.length === 0) {
-            throw new Error(
-                "Nisu prosledjene kolone za izmenu."
-            );
+            throw new Error("Nisu prosledjene kolone za izmenu.");
         }
 
-        const setClause = columns.map(
-            (column, i) =>
-                `${quoteIdentifier(column)} = $${i + 1}`
-        ).join(", ");
+        const setClause = columns
+            .map((column, i) => `${quoteIdentifier(column)} = $${i + 1}`)
+            .join(", ");
 
-        const whereClause = primaryKeys.map(
-            (column, i) =>
-                `${quoteIdentifier(column)} = $${values.length + i + 1}`
-        ).join(" AND ");
+        const whereClause = primaryKeys
+            .map(
+                (column, i) =>
+                    `${quoteIdentifier(column)} = $${values.length + i + 1}`,
+            )
+            .join(" AND ");
 
-        const keyValues = primaryKeys.map(
-            key => keys[key]
-        );
+        const keyValues = primaryKeys.map((key) => keys[key]);
 
         const sql = `
             UPDATE ${tableName}
@@ -270,22 +254,17 @@ router.put("/:table", async (req, res) => {
             RETURNING *
         `;
 
-        const result = await pool.query(
-            sql,
-            [...values, ...keyValues]
-        );
+        const result = await pool.query(sql, [...values, ...keyValues]);
 
         res.json({
             message: "SQL naredba je izvrsena.",
             affectedRows: result.rowCount,
-            rows: result.rows
+            rows: result.rows,
         });
-
     } catch (error) {
         handleError(res, error);
     }
 });
-
 
 // =====================================================
 // 6. DELETE - BRISANJE PODATAKA
@@ -302,35 +281,29 @@ router.delete("/:table", async (req, res) => {
         if (
             primaryKeys.length === 0 ||
             !keys ||
-            primaryKeys.some(key => keys[key] == null)
+            primaryKeys.some((key) => keys[key] == null)
         ) {
-            throw new Error(
-                "Nedostaje identifikator reda."
-            );
+            throw new Error("Nedostaje identifikator reda.");
         }
 
-        const whereClause = primaryKeys.map(
-            (column, i) =>
-                `${quoteIdentifier(column)} = $${i + 1}`
-        ).join(" AND ");
+        const whereClause = primaryKeys
+            .map((column, i) => `${quoteIdentifier(column)} = $${i + 1}`)
+            .join(" AND ");
 
-        const values = primaryKeys.map(
-            key => keys[key]
-        );
+        const values = primaryKeys.map((key) => keys[key]);
 
         const result = await pool.query(
             `DELETE FROM ${tableName}
              WHERE ${whereClause}
              RETURNING *`,
-            values
+            values,
         );
 
         res.json({
             message: "SQL naredba je izvrsena.",
             affectedRows: result.rowCount,
-            rows: result.rows
+            rows: result.rows,
         });
-
     } catch (error) {
         handleError(res, error);
     }

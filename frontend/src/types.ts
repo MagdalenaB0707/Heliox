@@ -27,3 +27,9 @@ export type TableResponse = {
     page: number;
     limit: number;
 };
+
+export type CrudResponse = {
+    message: string;
+    affectedRows: number;
+    rows: RecordData[];
+};
